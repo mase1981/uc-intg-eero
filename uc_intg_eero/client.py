@@ -31,8 +31,9 @@ class EeroApiError(Exception):
 class EeroClient:
     """Async client for the eero cloud API."""
 
-    def __init__(self, user_token: str | None = None):
+    def __init__(self, user_token: str | None = None, token_callback=None):
         self._user_token = user_token
+        self._token_callback = token_callback
         self._session: aiohttp.ClientSession | None = None
 
     @property
@@ -103,7 +104,10 @@ class EeroClient:
         async with self._session.post(url, cookies=self._cookies()) as resp:
             text = await resp.json(content_type=None)
             if resp.ok:
-                self._user_token = text.get("data", {}).get("user_token", self._user_token)
+                new_token = text.get("data", {}).get("user_token", self._user_token)
+                if new_token != self._user_token and self._token_callback:
+                    self._token_callback(new_token)
+                self._user_token = new_token
                 _LOG.info("Token refreshed successfully")
             else:
                 raise EeroApiError(code=resp.status, message="Token refresh failed")

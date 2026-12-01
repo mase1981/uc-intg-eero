@@ -5,6 +5,7 @@ eero WiFi device - PollingDevice for eero cloud API.
 :license: MPL-2.0, see LICENSE for more details.
 """
 
+import asyncio
 import logging
 from typing import Any
 
@@ -34,6 +35,7 @@ class EeroDevice(PollingDevice):
         self._device_config = device_config
         self._client: EeroClient | None = None
         self._is_connected = False
+        self._connect_lock = asyncio.Lock()
 
         # Account data
         self._account_data: dict[str, Any] = {}
@@ -258,10 +260,24 @@ class EeroDevice(PollingDevice):
     def settings_url(self) -> str:
         return _safe_get(self._network_data, "resources", "settings", default="")
 
+    def _on_token_refresh(self, token: str) -> None:
+        self.update_config(user_token=token)
+
+    async def connect(self) -> bool:
+        async with self._connect_lock:
+            connected = await super().connect()
+            if not connected and self._poll_task is None:
+                self._stop_polling.clear()
+                self._poll_task = asyncio.create_task(self._poll_loop())
+            return connected
+
     async def establish_connection(self) -> None:
         _LOG.info("[%s] Connecting to eero cloud API", self.log_id)
 
-        self._client = EeroClient(user_token=self._device_config.user_token)
+        self._client = EeroClient(
+            user_token=self._device_config.user_token,
+            token_callback=self._on_token_refresh,
+        )
 
         try:
             connected = await self._client.test_connection()
@@ -429,9 +445,10 @@ class EeroDevice(PollingDevice):
 
     async def disconnect(self) -> None:
         _LOG.info("[%s] Disconnecting", self.log_id)
-        await super().disconnect()
-        if self._client:
-            await self._client.close()
-            self._client = None
-        self._is_connected = False
-        self.events.emit(DeviceEvents.DISCONNECTED, self.identifier)
+        async with self._connect_lock:
+            await super().disconnect()
+            if self._client:
+                await self._client.close()
+                self._client = None
+            self._is_connected = False
+            self.events.emit(DeviceEvents.DISCONNECTED, self.identifier)

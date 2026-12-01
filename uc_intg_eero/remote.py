@@ -5,6 +5,7 @@ eero WiFi remote entity - provides organized UI pages for all network controls.
 :license: MPL-2.0, see LICENSE for more details.
 """
 
+import asyncio
 import logging
 from typing import Any
 
@@ -100,6 +101,18 @@ class EeroRemote(Remote):
                 if not params or "command" not in params:
                     return StatusCodes.BAD_REQUEST
                 return await self._execute_command(params["command"])
+
+            if cmd_id == Commands.SEND_CMD_SEQUENCE:
+                sequence = (params or {}).get("sequence", [])
+                commands = sequence.split(",") if isinstance(sequence, str) else list(sequence or [])
+                delay = int((params or {}).get("delay", 0) or 0) / 1000
+                for index, command in enumerate(commands):
+                    status = await self._execute_command(str(command).strip())
+                    if status != StatusCodes.OK:
+                        return status
+                    if delay and index < len(commands) - 1:
+                        await asyncio.sleep(delay)
+                return StatusCodes.OK
 
             return StatusCodes.NOT_IMPLEMENTED
 
